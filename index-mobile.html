@@ -1,0 +1,831 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>眨眼监测系统 - 基于眼睑特征提取</title>
+<style>
+* { margin:0; padding:0; box-sizing:border-box; }
+:root {
+  --bg: #0a0e17; --card: #111827; --border: #1f2937;
+  --text: #e5e7eb; --dim: #9ca3af; --accent: #3b82f6;
+  --green: #10b981; --yellow: #f59e0b; --red: #ef4444;
+  --orange: #f97316; --purple: #8b5cf6;
+}
+body { font-family: 'Segoe UI', system-ui, sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; }
+
+.header { background: linear-gradient(135deg, #1e3a5f 0%, #0f172a 100%); padding: 12px 14px; border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 10px; }
+.header .logo { width: 36px; height: 36px; background: var(--accent); border-radius: 10px; display: flex; align-items: center; justify-content: center; font-size: 18px; flex-shrink: 0; }
+.header h1 { font-size: 17px; font-weight: 600; }
+.header .subtitle { color: var(--dim); font-size: 11px; margin-top: 1px; }
+
+.container { display: flex; flex-direction: column; gap: 10px; padding: 10px; }
+.left-panel { flex: none; display: flex; flex-direction: column; gap: 10px; }
+.right-panel { flex: none; display: flex; flex-direction: column; gap: 10px; }
+
+.card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px; }
+.card-title { font-size: 12px; color: var(--dim); text-transform: uppercase; letter-spacing: 1px; margin-bottom: 8px; display: flex; align-items: center; gap: 8px; }
+.card-title .dot { width: 8px; height: 8px; border-radius: 50%; }
+
+.video-container { position: relative; width: 100%; aspect-ratio: 4/3; max-height: 55vh; overflow: hidden; border-radius: 8px; }
+.video-container video { width: 100%; height: 100%; object-fit: cover; border-radius: 8px; transform: scaleX(-1); }
+.video-container canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; border-radius: 8px; transform: scaleX(-1); pointer-events: none; }
+.video-overlay { position: absolute; top: 10px; left: 10px; display: flex; flex-direction: column; gap: 6px; z-index: 5; }
+.status-badge { padding: 4px 12px; border-radius: 20px; font-size: 11px; font-weight: 600; backdrop-filter: blur(10px); display: inline-block; }
+.status-badge.tracking { background: rgba(16,185,129,0.2); color: var(--green); border: 1px solid rgba(16,185,129,0.3); }
+.status-badge.no-face { background: rgba(239,68,68,0.2); color: var(--red); border: 1px solid rgba(239,68,68,0.3); }
+
+.alert-overlay { position: absolute; top: 0; left: 0; right: 0; padding: 14px 20px; font-size: 15px; font-weight: 700; text-align: center; z-index: 10; transform: translateY(-100%); transition: transform 0.4s ease; display: flex; align-items: center; justify-content: center; gap: 8px; }
+.alert-overlay.show { transform: translateY(0); }
+.alert-overlay.moderate { background: rgba(249,115,22,0.88); color: #fff; }
+.alert-overlay.severe { background: rgba(239,68,68,0.88); color: #fff; animation: alert-pulse 0.8s infinite; }
+@keyframes alert-pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.7; } }
+
+.intro-screen { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 30px; background: rgba(10,14,23,0.93); z-index: 8; border-radius: 8px; }
+.intro-screen h2 { font-size: 22px; margin-bottom: 10px; }
+.intro-screen p { color: var(--dim); max-width: 460px; line-height: 1.6; margin-bottom: 18px; font-size: 13px; }
+.intro-steps { text-align: left; max-width: 380px; margin-bottom: 22px; }
+.intro-steps .step { display: flex; gap: 10px; align-items: flex-start; margin-bottom: 12px; }
+.intro-steps .step-num { width: 26px; height: 26px; border-radius: 50%; background: var(--accent); display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700; flex-shrink: 0; }
+.intro-steps .step-text { font-size: 13px; line-height: 1.5; }
+.intro-steps .step-text strong { color: var(--text); }
+.intro-steps .step-text span { color: var(--dim); }
+
+.controls { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.btn { padding: 12px 22px; border: none; border-radius: 10px; font-size: 15px; font-weight: 600; cursor: pointer; transition: all 0.2s; display: flex; align-items: center; gap: 6px; -webkit-tap-highlight-color: transparent; }
+.btn-primary { background: var(--accent); color: white; }
+.btn-primary:hover { background: #2563eb; }
+.btn-primary:disabled { opacity: 0.4; cursor: not-allowed; }
+.btn-danger { background: var(--red); color: white; }
+.btn-danger:hover { background: #dc2626; }
+.btn-success { background: var(--green); color: white; }
+.btn-success:hover { background: #059669; }
+
+.timer-bar { height: 4px; background: var(--border); border-radius: 2px; overflow: hidden; margin-top: 6px; }
+.timer-bar .fill { height: 100%; background: linear-gradient(90deg, var(--accent), var(--purple)); transition: width 0.1s linear; border-radius: 2px; }
+.timer-text { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--accent); margin-left: auto; }
+
+.assessment-badge { padding: 5px 14px; border-radius: 20px; font-size: 12px; font-weight: 700; margin-left: 8px; }
+.assessment-badge.excellent,.assessment-badge.good { background: rgba(16,185,129,0.15); color: var(--green); border: 1px solid rgba(16,185,129,0.3); }
+.assessment-badge.mild { background: rgba(245,158,11,0.15); color: var(--yellow); border: 1px solid rgba(245,158,11,0.3); }
+.assessment-badge.moderate { background: rgba(249,115,22,0.15); color: var(--orange); border: 1px solid rgba(249,115,22,0.3); }
+.assessment-badge.severe { background: rgba(239,68,68,0.15); color: var(--red); border: 1px solid rgba(239,68,68,0.3); }
+.assessment-badge.detecting { background: rgba(156,163,175,0.15); color: var(--dim); border: 1px solid rgba(156,163,175,0.3); }
+
+.chart-container { flex: 1; min-height: 180px; position: relative; }
+.chart-container canvas { width: 100% !important; height: 100% !important; }
+
+.metrics-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.metric-item { background: rgba(255,255,255,0.03); border: 1px solid var(--border); border-radius: 8px; padding: 10px; }
+.metric-label { font-size: 11px; color: var(--dim); margin-bottom: 4px; }
+.metric-value { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.metric-unit { font-size: 11px; color: var(--dim); margin-left: 2px; }
+.metric-sub { font-size: 11px; margin-top: 2px; }
+.metric-sub.good { color: var(--green); }
+.metric-sub.warn { color: var(--yellow); }
+.metric-sub.bad { color: var(--red); }
+
+.suggestion-card { padding: 10px 14px; border-radius: 8px; margin-top: 4px; font-size: 13px; line-height: 1.5; }
+.suggestion-card.excellent,.suggestion-card.good { background: rgba(16,185,129,0.08); border: 1px solid rgba(16,185,129,0.2); color: var(--green); }
+.suggestion-card.mild { background: rgba(245,158,11,0.08); border: 1px solid rgba(245,158,11,0.2); color: var(--yellow); }
+.suggestion-card.moderate { background: rgba(249,115,22,0.08); border: 1px solid rgba(249,115,22,0.2); color: var(--orange); }
+.suggestion-card.severe { background: rgba(239,68,68,0.08); border: 1px solid rgba(239,68,68,0.2); color: var(--red); }
+
+.modal-overlay { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.7); z-index: 100; justify-content: center; align-items: center; backdrop-filter: blur(4px); }
+.modal-overlay.show { display: flex; }
+.modal { background: var(--card); border: 1px solid var(--border); border-radius: 16px; width: 94%; max-width: 680px; max-height: 90vh; overflow-y: auto; padding: 20px; }
+.modal h2 { font-size: 21px; margin-bottom: 18px; display: flex; align-items: center; gap: 10px; }
+.result-section { margin-bottom: 18px; }
+.result-section h3 { font-size: 14px; color: var(--accent); margin-bottom: 10px; padding-bottom: 6px; border-bottom: 1px solid var(--border); }
+.result-row { display: flex; justify-content: space-between; padding: 7px 0; border-bottom: 1px solid rgba(255,255,255,0.03); }
+.result-row .label { color: var(--dim); font-size: 13px; }
+.result-row .value { font-weight: 600; font-size: 14px; }
+.gauge { text-align: center; padding: 18px; margin: 12px 0; border-radius: 12px; }
+.gauge.excellent,.gauge.good { background: rgba(16,185,129,0.1); border: 1px solid rgba(16,185,129,0.2); }
+.gauge.mild { background: rgba(245,158,11,0.1); border: 1px solid rgba(245,158,11,0.2); }
+.gauge.moderate { background: rgba(249,115,22,0.1); border: 1px solid rgba(249,115,22,0.2); }
+.gauge.severe { background: rgba(239,68,68,0.1); border: 1px solid rgba(239,68,68,0.2); }
+.gauge-label { font-size: 26px; font-weight: 700; }
+.gauge-desc { color: var(--dim); font-size: 13px; margin-top: 6px; }
+.modal-actions { display: flex; gap: 10px; justify-content: flex-end; margin-top: 18px; }
+
+.toast { position: fixed; top: 20px; right: 20px; padding: 12px 20px; border-radius: 8px; font-size: 13px; font-weight: 500; z-index: 200; transform: translateX(120%); transition: transform 0.3s; }
+.toast.show { transform: translateX(0); }
+.toast.info { background: rgba(59,130,246,0.9); }
+.toast.warn { background: rgba(245,158,11,0.9); }
+.toast.error { background: rgba(239,68,68,0.9); }
+.toast.success { background: rgba(16,185,129,0.9); }
+
+@media (min-width: 768px) {
+  .container { flex-direction: row; gap: 14px; padding: 14px; height: calc(100vh - 80px); }
+  .left-panel { flex: 0 0 52%; }
+  .right-panel { flex: 1; min-width: 0; }
+  .video-container { aspect-ratio: auto; max-height: none; }
+  .header { padding: 18px 28px; }
+  .header h1 { font-size: 20px; }
+  .header .subtitle { font-size: 13px; }
+  .header .logo { width: 42px; height: 42px; font-size: 22px; }
+  .btn { padding: 9px 18px; font-size: 13px; }
+  .chart-container { min-height: 0; }
+}
+</style>
+</head>
+<body>
+
+<div class="header">
+  <div class="logo">👁️</div>
+  <div>
+    <h1>眨眼监测系统</h1>
+    <div class="subtitle">基于眼睑特征提取 · 瞬目频率分析 · 疲劳预警</div>
+  </div>
+</div>
+
+<div class="container">
+  <div class="left-panel">
+    <div class="card video-container" id="videoCard">
+      <video id="video" autoplay playsinline></video>
+      <canvas id="overlay"></canvas>
+      <div class="video-overlay">
+        <div class="status-badge no-face" id="faceStatus">⏳ 等待摄像头...</div>
+      </div>
+      <div class="alert-overlay" id="alertOverlay"></div>
+      <div class="intro-screen" id="introScreen">
+        <h2>👁️ 眨眼频率监测</h2>
+        <p>基于 MediaPipe Face Mesh 实时提取眼睑特征，计算眼睛纵横比（EAR），监测瞬目频率并评估用眼疲劳程度。</p>
+        <div class="intro-steps">
+          <div class="step">
+            <div class="step-num">1</div>
+            <div class="step-text"><strong>开启摄像头</strong> <span>— 点击下方按钮，允许浏览器访问摄像头</span></div>
+          </div>
+          <div class="step">
+            <div class="step-num">2</div>
+            <div class="step-text"><strong>正对屏幕</strong> <span>— 确保面部在画面中，双眼清晰可见</span></div>
+          </div>
+          <div class="step">
+            <div class="step-num">3</div>
+            <div class="step-text"><strong>开始监测</strong> <span>— 点击"开始监测"，进行 2 分钟连续检测，保持正常阅读屏幕</span></div>
+          </div>
+          <div class="step">
+            <div class="step-num">4</div>
+            <div class="step-text"><strong>查看报告</strong> <span>— 2 分钟后自动生成疲劳评估报告</span></div>
+          </div>
+        </div>
+        <p style="font-size:11px;color:var(--dim);margin-bottom:10px;">💡 正常瞬目频率 15-20次/分钟 · 屏幕注视时降至 5-7次/分钟 · 光线充足效果最佳</p>
+        <p style="font-size:11px;color:var(--yellow);margin-bottom:14px;">⚠ 手机端需通过 HTTPS 或 localhost 访问才能使用摄像头（不支持 file:// 直接打开）</p>
+        <button class="btn btn-primary" id="btnCamera" onclick="startCamera()" style="font-size:15px; padding:12px 28px;">📷 开始摄像头</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="controls">
+        <button class="btn btn-primary" id="btnStart" disabled onclick="startMonitoring()">▶ 开始监测</button>
+        <button class="btn btn-danger" id="btnStop" disabled onclick="stopMonitoring()" style="display:none">⏹ 停止</button>
+        <span class="assessment-badge detecting" id="assessmentBadge" style="display:none">检测中...</span>
+        <span class="timer-text" id="timerText" style="display:none">2:00</span>
+      </div>
+      <div class="timer-bar" id="timerBar" style="display:none">
+        <div class="fill" id="timerFill"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="right-panel">
+    <div class="card" style="flex:1; min-height:0;">
+      <div class="card-title"><div class="dot" style="background:var(--accent)"></div>眼睛纵横比 EAR (实时波形)</div>
+      <div class="chart-container">
+        <canvas id="earChart"></canvas>
+      </div>
+      <div style="display:flex; justify-content:space-between; margin-top:2px;">
+        <span style="font-size:10px;color:var(--dim)">阈值: 0.22</span>
+        <span style="font-size:10px;color:var(--dim)">正常: ~0.26</span>
+        <span style="font-size:10px;color:var(--red)">闭眼: &lt;0.18</span>
+      </div>
+    </div>
+
+    <div class="card" style="flex:0 0 auto;">
+      <div class="card-title"><div class="dot" style="background:var(--green)"></div>实时指标</div>
+      <div class="metrics-grid">
+        <div class="metric-item">
+          <div class="metric-label">瞬目频率</div>
+          <div class="metric-value" id="mFreq">--<span class="metric-unit">次/分钟</span></div>
+          <div class="metric-sub" id="mFreqSub"></div>
+        </div>
+        <div class="metric-item">
+          <div class="metric-label">累计眨眼</div>
+          <div class="metric-value" id="mTotal">0<span class="metric-unit">次</span></div>
+        </div>
+        <div class="metric-item">
+          <div class="metric-label">当前 EAR</div>
+          <div class="metric-value" id="mEAR">--</div>
+          <div class="metric-sub" id="mEARSub"></div>
+        </div>
+        <div class="metric-item">
+          <div class="metric-label">不完全眨眼比例</div>
+          <div class="metric-value" id="mInc">--<span class="metric-unit">%</span></div>
+          <div class="metric-sub" id="mIncSub"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card suggestion-card detecting" id="suggestionCard" style="flex:0 0 auto;">
+      <div id="suggestionText">准备就绪，等待开始监测...</div>
+    </div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="resultModal">
+  <div class="modal">
+    <h2>📊 监测报告</h2>
+    <div id="resultContent"></div>
+    <div class="modal-actions">
+      <button class="btn btn-primary" onclick="restartMonitoring()">🔄 重新监测</button>
+      <button class="btn btn-success" onclick="exportReport()">📄 导出报告</button>
+      <button class="btn" style="background:var(--border)" onclick="closeModal()">关闭</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils@0.3.1675466862/camera_utils.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh@0.4.1633559619/face_mesh.js" crossorigin="anonymous"></script>
+
+<script>
+
+// ============================================================
+// CONFIG
+// ============================================================
+const CONFIG = {
+  EAR_THRESHOLD: 0.22,
+  EAR_CONSEC_FRAMES: 2,
+  FULL_BLINK_EAR: 0.18,
+  NORMAL_EAR: 0.26,
+  SESSION_DURATION: 120,
+  MIN_OBSERVATION: 30,
+  FREQ_WINDOW: 60,
+  ALERT_COOLDOWN: 25,
+  LEVEL_EXCELLENT: 18,
+  LEVEL_GOOD: 15,
+  LEVEL_MILD: 10,
+  LEVEL_MODERATE: 5,
+};
+
+const LEFT_EYE = [362, 385, 387, 263, 373, 380];
+const RIGHT_EYE = [33, 160, 158, 133, 153, 157];
+
+const ASSESSMENT = {
+  detecting:  { level:'detecting',  color:'#9ca3af', status:'检测中...', suggestion:'请保持注视屏幕，正在分析眨眼数据...', desc:'数据采集中' },
+  excellent:  { level:'excellent',  color:'#10b981', status:'状态良好',   suggestion:'始终保持良好用眼习惯，双眼健康',         desc:'瞬目频率正常，眼睛健康' },
+  good:       { level:'good',       color:'#32c832', status:'正常',       suggestion:'状态不错，建议每30分钟休息一下',         desc:'瞬目频率处于正常范围' },
+  mild:       { level:'mild',       color:'#f59e0b', status:'轻度疲劳',   suggestion:'建议休息10分钟，远眺放松',               desc:'瞬目频率有所下降，注意用眼' },
+  moderate:   { level:'moderate',   color:'#f97316', status:'中度疲劳',   suggestion:'请立即休息，闭眼放松20秒',               desc:'瞬目频率偏低，请注意' },
+  severe:     { level:'severe',     color:'#ef4444', status:'重度疲劳',   suggestion:'请放下设备，做眼保健操',                 desc:'瞬目频率异常偏低，请立即休息' },
+};
+
+// ============================================================
+// STATE
+// ============================================================
+const state = {
+  faceMesh: null,
+  camera: null,
+  isTracking: false,
+  isMonitoring: false,
+  sessionStartTime: 0,
+  sessionTimer: 0,
+  currentEAR: 0,
+  earHistory: [],
+  blinkCounter: 0,
+  totalBlinks: 0,
+  blinkTimes: [],
+  incompleteBlinks: [],
+  minEARDuringBlink: 1.0,
+  lastAnnounceTime: 0,
+  lastAnnounceText: '',
+  alertShown: false,
+  alertShowTime: 0,
+  alertTimeout: null,
+  currentAlertLevel: '',
+  finalReport: null,
+};
+
+// ============================================================
+// CANVAS / CHART SETUP
+// ============================================================
+const video = document.getElementById('video');
+const canvas = document.getElementById('overlay');
+const ctx = canvas.getContext('2d');
+
+const earChart = new Chart(document.getElementById('earChart').getContext('2d'), {
+  type: 'line',
+  data: {
+    labels: [],
+    datasets: [
+      { label:'EAR', data:[], borderColor:'#3b82f6', backgroundColor:'rgba(59,130,246,0.08)', borderWidth:1.5, pointRadius:0, fill:true, tension:0.2 },
+      { label:'Threshold', data:[], borderColor:'rgba(239,68,68,0.5)', borderWidth:1, borderDash:[5,5], pointRadius:0, fill:false }
+    ]
+  },
+  options: {
+    responsive:true, maintainAspectRatio:false, animation:false,
+    scales: { x:{display:false}, y:{min:0, max:0.35, grid:{color:'rgba(255,255,255,0.04)'}, ticks:{color:'#6b7280', font:{size:9}, stepSize:0.05}} },
+    plugins: { legend:{display:false}, tooltip:{enabled:false} }
+  }
+});
+
+// ============================================================
+// CAMERA INIT
+// ============================================================
+async function startCamera() {
+  if (typeof FaceMesh === 'undefined') {
+    showToast('MediaPipe Face Mesh 未加载，请检查网络后刷新页面', 'error');
+    return;
+  }
+  try {
+    document.getElementById('introScreen').style.display = 'none';
+    showToast('正在启动摄像头...', 'info');
+
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { width: 640, height: 480, facingMode: 'user' }
+    });
+    video.srcObject = stream;
+    await video.play();
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+
+    state.faceMesh = new FaceMesh({
+      locateFile: (file) =>
+        `https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh@0.4.1633559619/${file}`
+    });
+    state.faceMesh.setOptions({
+      maxNumFaces: 1,
+      refineLandmarks: true,
+      minDetectionConfidence: 0.5,
+      minTrackingConfidence: 0.5,
+    });
+    state.faceMesh.onResults(onFaceResults);
+
+    state.camera = new Camera(video, {
+      onFrame: async () => {
+        if (state.faceMesh) await state.faceMesh.send({ image: video });
+      },
+      width: 640, height: 480,
+    });
+    await state.camera.start();
+
+    document.getElementById('btnStart').disabled = false;
+    updateFaceStatus(false);
+    showToast('摄像头就绪，请正对屏幕', 'success');
+  } catch (err) {
+    console.error(err);
+    showToast('摄像头启动失败: ' + err.message, 'error');
+  }
+}
+
+// ============================================================
+// FACE MESH CALLBACK
+// ============================================================
+function onFaceResults(results) {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  if (results.multiFaceLandmarks && results.multiFaceLandmarks.length > 0) {
+    const lm = results.multiFaceLandmarks[0];
+    state.isTracking = true;
+    updateFaceStatus(true);
+
+    const lEye = LEFT_EYE.map(i => lm[i]);
+    const rEye = RIGHT_EYE.map(i => lm[i]);
+    const ear = (computeEAR(lEye) + computeEAR(rEye)) / 2;
+    state.currentEAR = ear;
+
+    drawEye(lEye, '#10b981');
+    drawEye(rEye, '#10b981');
+
+    const now = performance.now();
+    state.earHistory.push({ t: now, ear });
+    state.earHistory = state.earHistory.filter(d => d.t > now - (CONFIG.FREQ_WINDOW + 10) * 1000);
+
+    processBlinkDetection(ear, now);
+
+    if (state.isMonitoring) {
+      updateLiveMetrics();
+      updateEARChart();
+      updateSessionTimer();
+      checkAlertState();
+    }
+  } else {
+    state.isTracking = false;
+    updateFaceStatus(false);
+  }
+}
+
+// ============================================================
+// EAR COMPUTATION
+// ============================================================
+function computeEAR(eye) {
+  const d = (a, b) => Math.sqrt((a.x - b.x) ** 2 + (a.y - b.y) ** 2);
+  return (d(eye[1], eye[5]) + d(eye[2], eye[4])) / (2 * d(eye[0], eye[3]));
+}
+
+// ============================================================
+// BLINK DETECTION STATE MACHINE
+// ============================================================
+function processBlinkDetection(ear, now) {
+  if (ear < CONFIG.EAR_THRESHOLD) {
+    state.blinkCounter++;
+    state.minEARDuringBlink = Math.min(state.minEARDuringBlink, ear);
+  } else {
+    if (state.blinkCounter >= CONFIG.EAR_CONSEC_FRAMES) {
+      state.totalBlinks++;
+      const isIncomplete = state.minEARDuringBlink > CONFIG.FULL_BLINK_EAR;
+      state.blinkTimes.push(now);
+      if (isIncomplete) {
+        state.incompleteBlinks.push({ time: now, minEAR: state.minEARDuringBlink });
+      }
+      const cutoff = now - CONFIG.FREQ_WINDOW * 1000;
+      state.blinkTimes = state.blinkTimes.filter(t => t > cutoff);
+      state.incompleteBlinks = state.incompleteBlinks.filter(b => b.time > cutoff);
+    }
+    state.blinkCounter = 0;
+    state.minEARDuringBlink = 1.0;
+  }
+}
+
+// ============================================================
+// DRAW EYE CONTOURS
+// ============================================================
+function drawEye(eyePoints, color) {
+  const w = canvas.width, h = canvas.height;
+  const pts = eyePoints.map(p => ({ x: p.x * w, y: p.y * h }));
+
+  pts.forEach((p, i) => {
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, (i === 0 || i === 3) ? 3 : 2, 0, Math.PI * 2);
+    ctx.fillStyle = (i === 0 || i === 3) ? '#f59e0b' : color;
+    ctx.fill();
+  });
+
+  ctx.beginPath();
+  ctx.moveTo(pts[0].x, pts[0].y);
+  for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+  ctx.closePath();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+}
+
+// ============================================================
+// BLINK FREQUENCY
+// ============================================================
+function getBlinkFrequency(now) {
+  const cutoff = now - CONFIG.FREQ_WINDOW * 1000;
+  const recent = state.blinkTimes.filter(t => t > cutoff);
+  const elapsed = (now - state.sessionStartTime) / 1000;
+
+  if (elapsed < CONFIG.MIN_OBSERVATION)
+    return recent.length === 0 ? 0 : (recent.length / elapsed) * 60;
+  if (recent.length < 2) return recent.length;
+
+  const span = (recent[recent.length - 1] - recent[0]) / 1000;
+  return span > 0 ? ((recent.length - 1) / span) * 60 : 0;
+}
+
+function getIncompleteRatio() {
+  const cutoff = performance.now() - CONFIG.FREQ_WINDOW * 1000;
+  const recent = state.blinkTimes.filter(t => t > cutoff);
+  const recentInc = state.incompleteBlinks.filter(b => b.time > cutoff);
+  return recent.length === 0 ? 0 : recentInc.length / recent.length;
+}
+
+// ============================================================
+// ASSESSMENT
+// ============================================================
+function getAssessment(blinkFreq, obsTime) {
+  if (obsTime < CONFIG.MIN_OBSERVATION) return ASSESSMENT.detecting;
+  if (blinkFreq >= CONFIG.LEVEL_EXCELLENT) return ASSESSMENT.excellent;
+  if (blinkFreq >= CONFIG.LEVEL_GOOD) return ASSESSMENT.good;
+  if (blinkFreq >= CONFIG.LEVEL_MILD) return ASSESSMENT.mild;
+  if (blinkFreq >= CONFIG.LEVEL_MODERATE) return ASSESSMENT.moderate;
+  return ASSESSMENT.severe;
+}
+
+// ============================================================
+// LIVE METRICS UPDATE
+// ============================================================
+function updateLiveMetrics() {
+  const now = performance.now();
+  const blinkFreq = getBlinkFrequency(now);
+  const incRatio = getIncompleteRatio();
+  const obsTime = (now - state.sessionStartTime) / 1000;
+  const a = getAssessment(blinkFreq, obsTime);
+
+  document.getElementById('mFreq').innerHTML = `${blinkFreq.toFixed(1)}<span class="metric-unit">次/分钟</span>`;
+  document.getElementById('mTotal').innerHTML = `${state.totalBlinks}<span class="metric-unit">次</span>`;
+  document.getElementById('mEAR').textContent = state.currentEAR.toFixed(3);
+  document.getElementById('mInc').innerHTML = `${(incRatio * 100).toFixed(1)}<span class="metric-unit">%</span>`;
+
+  const fs = document.getElementById('mFreqSub');
+  if (a.level === 'detecting') { fs.className = 'metric-sub warn'; fs.textContent = '采集中...'; }
+  else if (a.level === 'excellent' || a.level === 'good') { fs.className = 'metric-sub good'; fs.textContent = '✓ 频率正常'; }
+  else if (a.level === 'mild') { fs.className = 'metric-sub warn'; fs.textContent = '⚠ 有所下降'; }
+  else { fs.className = 'metric-sub bad'; fs.textContent = '⚠ 频率偏低'; }
+
+  const es = document.getElementById('mEARSub');
+  if (state.currentEAR < CONFIG.EAR_THRESHOLD) { es.className = 'metric-sub warn'; es.textContent = '眨眼中...'; }
+  else if (state.currentEAR >= CONFIG.NORMAL_EAR) { es.className = 'metric-sub good'; es.textContent = '✓ 眼睛睁开'; }
+  else { es.className = ''; es.textContent = ''; }
+
+  const is = document.getElementById('mIncSub');
+  if (incRatio < 0.3) { is.className = 'metric-sub good'; is.textContent = '✓ 正常'; }
+  else if (incRatio < 0.6) { is.className = 'metric-sub warn'; is.textContent = '⚠ 偏高'; }
+  else { is.className = 'metric-sub bad'; is.textContent = '⚠ 较多不完全眨眼'; }
+
+  const badge = document.getElementById('assessmentBadge');
+  badge.textContent = a.status;
+  badge.className = `assessment-badge ${a.level}`;
+
+  const sc = document.getElementById('suggestionCard');
+  sc.className = `card suggestion-card ${a.level}`;
+  document.getElementById('suggestionText').textContent = a.suggestion;
+
+  maybeAnnounce(a);
+}
+
+// ============================================================
+// VOICE ANNOUNCEMENT
+// ============================================================
+function maybeAnnounce(a) {
+  if (!('speechSynthesis' in window)) return;
+  const now = performance.now() / 1000;
+  if (now - state.lastAnnounceTime < CONFIG.ALERT_COOLDOWN) return;
+  if (a.level === 'detecting' || a.level === state.lastAnnounceText) return;
+
+  const msgs = {
+    excellent: '眼睛状态良好，继续保持良好习惯',
+    good: '瞬目频率正常，建议每30分钟休息一下',
+    mild: '检测到轻度疲劳，建议休息10分钟，远眺放松',
+    moderate: '警告！检测到中度疲劳，请立即休息，闭眼放松20秒',
+    severe: '紧急警告！检测到重度疲劳，请立即放下设备做眼保健操',
+  };
+  const text = msgs[a.level];
+  if (!text) return;
+
+  speechSynthesis.cancel();
+  const msg = new SpeechSynthesisUtterance(text);
+  msg.lang = 'zh-CN'; msg.rate = 0.9;
+  msg.pitch = (a.level === 'severe' || a.level === 'moderate') ? 1.15 : 1.0;
+  speechSynthesis.speak(msg);
+
+  state.lastAnnounceTime = now;
+  state.lastAnnounceText = a.level;
+}
+
+// ============================================================
+// ALERT OVERLAY
+// ============================================================
+function checkAlertState() {
+  const now = performance.now();
+  const blinkFreq = getBlinkFrequency(now);
+  const obsTime = (now - state.sessionStartTime) / 1000;
+  const a = getAssessment(blinkFreq, obsTime);
+  const overlay = document.getElementById('alertOverlay');
+
+  if (a.level === 'moderate' || a.level === 'severe') {
+    if (!state.alertShown || a.level !== state.currentAlertLevel) {
+      state.alertShown = true;
+      state.alertShowTime = now;
+      state.currentAlertLevel = a.level;
+      overlay.className = `alert-overlay show ${a.level}`;
+      overlay.innerHTML = `⚠️ <strong>${a.status}</strong> — ${a.suggestion}`;
+
+      clearTimeout(state.alertTimeout);
+      state.alertTimeout = setTimeout(() => {
+        overlay.classList.remove('show');
+        state.alertShown = false;
+      }, 4000);
+    }
+  } else if (state.alertShown && now - state.alertShowTime > 3500) {
+    overlay.classList.remove('show');
+    state.alertShown = false;
+  }
+}
+
+// ============================================================
+// EAR CHART
+// ============================================================
+function updateEARChart() {
+  const now = performance.now();
+  const recent = state.earHistory.filter(d => d.t > now - 15000);
+  const step = Math.max(1, Math.floor(recent.length / 300));
+  const sampled = recent.filter((_, i) => i % step === 0);
+
+  earChart.data.labels = sampled.map((_, i) => i);
+  earChart.data.datasets[0].data = sampled.map(d => d.ear);
+  earChart.data.datasets[1].data = sampled.map(() => CONFIG.EAR_THRESHOLD);
+  earChart.update('none');
+}
+
+// ============================================================
+// MONITORING FLOW
+// ============================================================
+function startMonitoring() {
+  if (!state.isTracking) {
+    showToast('请先将面部对准摄像头', 'warn');
+    return;
+  }
+
+  state.isMonitoring = true;
+  state.sessionStartTime = performance.now();
+  state.totalBlinks = 0;
+  state.blinkTimes = [];
+  state.incompleteBlinks = [];
+  state.blinkCounter = 0;
+  state.minEARDuringBlink = 1.0;
+  state.lastAnnounceTime = 0;
+  state.lastAnnounceText = '';
+  state.alertShown = false;
+  state.currentAlertLevel = '';
+
+  document.getElementById('btnStart').style.display = 'none';
+  document.getElementById('btnStop').style.display = '';
+  document.getElementById('assessmentBadge').style.display = '';
+  document.getElementById('timerText').style.display = '';
+  document.getElementById('timerBar').style.display = '';
+
+  earChart.data.labels = [];
+  earChart.data.datasets[0].data = [];
+  earChart.data.datasets[1].data = [];
+  earChart.update();
+
+  updateSessionTimer();
+  showToast('👁️ 开始2分钟监测，请保持正常阅读状态', 'info');
+}
+
+function stopMonitoring() {
+  state.isMonitoring = false;
+  document.getElementById('btnStart').style.display = '';
+  document.getElementById('btnStart').disabled = false;
+  document.getElementById('btnStop').style.display = 'none';
+  document.getElementById('timerText').style.display = 'none';
+  document.getElementById('timerBar').style.display = 'none';
+  document.getElementById('assessmentBadge').style.display = 'none';
+  document.getElementById('alertOverlay').classList.remove('show');
+  document.getElementById('suggestionCard').className = 'card suggestion-card detecting';
+  document.getElementById('suggestionText').textContent = '准备就绪，等待开始监测...';
+
+  const elapsed = (performance.now() - state.sessionStartTime) / 1000;
+  if (elapsed > 10) {
+    setTimeout(showResults, 300);
+  } else {
+    showToast('监测已停止', 'info');
+  }
+}
+
+function updateSessionTimer() {
+  if (!state.isMonitoring) return;
+  const elapsed = (performance.now() - state.sessionStartTime) / 1000;
+  const remaining = Math.max(0, CONFIG.SESSION_DURATION - elapsed);
+  const mins = Math.floor(remaining / 60);
+  const secs = Math.floor(remaining % 60);
+  document.getElementById('timerText').textContent = `${mins}:${secs.toString().padStart(2, '0')}`;
+  document.getElementById('timerFill').style.width = (Math.min(1, elapsed / CONFIG.SESSION_DURATION) * 100) + '%';
+
+  if (remaining <= 0) {
+    stopMonitoring();
+  } else {
+    state.sessionTimer = requestAnimationFrame(updateSessionTimer);
+  }
+}
+
+// ============================================================
+// RESULTS
+// ============================================================
+function showResults() {
+  const now = performance.now();
+  const obsTime = (now - state.sessionStartTime) / 1000;
+  const blinkFreq = getBlinkFrequency(now);
+  const incRatio = getIncompleteRatio();
+  const a = getAssessment(blinkFreq, obsTime);
+
+  const sessionEars = state.earHistory.filter(d => d.t >= state.sessionStartTime);
+  let emin = 0, emax = 0, emean = 0;
+  if (sessionEars.length > 0) {
+    const vals = sessionEars.map(d => d.ear);
+    emin = Math.min(...vals);
+    emax = Math.max(...vals);
+    emean = vals.reduce((a, b) => a + b, 0) / vals.length;
+  }
+
+  state.finalReport = {
+    time: new Date().toLocaleString('zh-CN'),
+    duration: obsTime,
+    totalBlinks: state.totalBlinks,
+    blinkFreq, incRatio,
+    earMin: emin, earMax: emax, earMean: emean,
+    assessment: a,
+  };
+  const r = state.finalReport;
+
+  let h = '';
+  h += `<div class="gauge ${a.level}">`;
+  h += `<div class="gauge-label">${a.status}</div>`;
+  h += `<div class="gauge-desc">${a.desc}</div>`;
+  h += `</div>`;
+
+  h += `<div class="result-section"><h3>📋 监测概要</h3>`;
+  h += `<div class="result-row"><span class="label">监测时长</span><span class="value">${r.duration.toFixed(0)} 秒</span></div>`;
+  h += `<div class="result-row"><span class="label">累计眨眼次数</span><span class="value">${r.totalBlinks} 次</span></div>`;
+  h += `<div class="result-row"><span class="label">瞬目频率</span><span class="value">${r.blinkFreq.toFixed(1)} 次/分钟</span></div>`;
+  h += `<div class="result-row"><span class="label">不完全眨眼比例</span><span class="value">${(r.incRatio * 100).toFixed(1)}%</span></div>`;
+  h += `</div>`;
+
+  h += `<div class="result-section"><h3>👁️ EAR 统计</h3>`;
+  h += `<div class="result-row"><span class="label">EAR 最小值</span><span class="value">${r.earMin.toFixed(3)}</span></div>`;
+  h += `<div class="result-row"><span class="label">EAR 最大值</span><span class="value">${r.earMax.toFixed(3)}</span></div>`;
+  h += `<div class="result-row"><span class="label">EAR 平均值</span><span class="value">${r.earMean.toFixed(3)}</span></div>`;
+  h += `<div class="result-row"><span class="label">参考正常范围</span><span class="value">15-20 次/分钟</span></div>`;
+  h += `<div class="result-row"><span class="label">屏幕注视范围</span><span class="value">5-7 次/分钟</span></div>`;
+  h += `</div>`;
+
+  h += `<div style="margin-top:12px;padding:10px;background:rgba(245,158,11,0.08);border:1px solid rgba(245,158,11,0.15);border-radius:8px;font-size:11px;color:var(--dim);line-height:1.5;">`;
+  h += `<strong style="color:var(--yellow);">⚠ 免责声明</strong><br>`;
+  h += `本系统仅为辅助监测工具，不构成医学诊断。结果基于视觉分析，可能受光线、面部角度等因素影响。如有持续异常，建议咨询眼科医生。`;
+  h += `</div>`;
+
+  document.getElementById('resultContent').innerHTML = h;
+  document.getElementById('resultModal').classList.add('show');
+
+  if ('speechSynthesis' in window) {
+    speechSynthesis.cancel();
+    const fm = new SpeechSynthesisUtterance(
+      `监测完成。${a.status}，瞬目频率${r.blinkFreq.toFixed(0)}次每分钟。${a.suggestion}`
+    );
+    fm.lang = 'zh-CN'; fm.rate = 0.85;
+    speechSynthesis.speak(fm);
+  }
+}
+
+function closeModal() {
+  document.getElementById('resultModal').classList.remove('show');
+}
+
+function restartMonitoring() {
+  closeModal();
+  state.totalBlinks = 0;
+  state.blinkTimes = [];
+  state.incompleteBlinks = [];
+  state.blinkCounter = 0;
+  state.minEARDuringBlink = 1.0;
+  state.earHistory = [];
+  startMonitoring();
+}
+
+function exportReport() {
+  if (!state.finalReport) return;
+  const r = state.finalReport;
+  const text =
+    '眨眼监测报告\n' +
+    '监测时间: ' + r.time + '\n' +
+    '='.repeat(50) + '\n\n' +
+    `监测时长: ${r.duration.toFixed(0)} 秒\n` +
+    `累计眨眼: ${r.totalBlinks} 次\n` +
+    `瞬目频率: ${r.blinkFreq.toFixed(1)} 次/分钟\n` +
+    `不完全眨眼比例: ${(r.incRatio * 100).toFixed(1)}%\n` +
+    `EAR 范围: ${r.earMin.toFixed(3)} ~ ${r.earMax.toFixed(3)}\n` +
+    `EAR 均值: ${r.earMean.toFixed(3)}\n` +
+    `评估结果: ${r.assessment.status} - ${r.assessment.desc}\n` +
+    `建议: ${r.assessment.suggestion}\n\n` +
+    `参考范围:\n  正常: 15-20 次/分钟\n  屏幕注视: 5-7 次/分钟\n\n` +
+    `免责声明: 本系统仅为辅助监测工具，不构成医学诊断。\n`;
+
+  const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `眨眼监测报告_${new Date().toISOString().slice(0, 10)}.txt`;
+  a.click();
+  showToast('报告已导出', 'success');
+}
+
+// ============================================================
+// UI HELPERS
+// ============================================================
+function updateFaceStatus(tracking) {
+  const el = document.getElementById('faceStatus');
+  if (tracking) {
+    el.className = 'status-badge tracking';
+    el.textContent = '👤 面部追踪中';
+  } else {
+    el.className = 'status-badge no-face';
+    el.textContent = '❌ 未检测到面部';
+  }
+}
+
+function showToast(msg, type) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.className = `toast ${type} show`;
+  clearTimeout(el._timeout);
+  el._timeout = setTimeout(() => el.classList.remove('show'), 3000);
+}
+</script>
+</body>
+</html>
